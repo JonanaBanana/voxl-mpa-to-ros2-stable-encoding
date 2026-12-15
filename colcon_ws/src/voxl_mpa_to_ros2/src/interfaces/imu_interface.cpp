@@ -72,7 +72,7 @@ void IMUInterface::AdvertiseTopics(){
 
     sprintf(topicName, "%s", m_pipeName);
     imu_pub_ = m_rosNodeHandle->create_publisher<sensor_msgs::msg::Imu>
-        (topicName, rclcpp::SensorDataQoS());
+        (topicName, rclcpp::SensorDataQoS().keep_last(100));
 
     m_state = ST_AD;
 
@@ -98,6 +98,31 @@ static void _helper_cb(__attribute__((unused))int ch, char* data, int bytes, voi
     int n_packets;
     imu_data_t* data_array = pipe_validate_imu_data_t(data, bytes, &n_packets);
     if(data_array == NULL) return;
+    // DEBUG: rate and gaps of the samples arriving from the pipe, by their own stamps, and the bursts they come in
+    static int64_t dbg_last_ns = 0, dbg_window_start_ns = 0;
+    static long dbg_n = 0, dbg_gaps = 0, dbg_calls = 0;
+    static int dbg_min = INT_MAX, dbg_max = 0;
+    dbg_calls++;
+    if (n_packets < dbg_min) dbg_min = n_packets;
+    if (n_packets > dbg_max) dbg_max = n_packets;
+    for (int i = 0; i < n_packets; i++) {
+	    int64_t t = data_array[i].timestamp_ns;
+	    if (dbg_last_ns > 0 && t - dbg_last_ns > 1500000) dbg_gaps++;
+	    if (dbg_window_start_ns == 0) dbg_window_start_ns = t;
+	    dbg_last_ns = t;
+	    dbg_n++;
+    }
+    if (dbg_last_ns - dbg_window_start_ns >= 2000000000LL) {
+	    double span = (dbg_last_ns - dbg_window_start_ns) * 1e-9;
+	    fprintf(stderr, "[imu] received  %.1f Hz by stamps, %ld gaps > 1.5 ms; bursts %.1f Hz, %.1f samples each (min %d, max %d)\n",
+			    dbg_n / span, dbg_gaps, dbg_calls / span, (double)dbg_n / dbg_calls, dbg_min, dbg_max);
+	    dbg_n = 0;
+	    dbg_gaps = 0;
+	    dbg_calls = 0;
+	    dbg_min = 1 << 30;
+	    dbg_max = 0;
+	    dbg_window_start_ns = dbg_last_ns;
+    }
 
     IMUInterface *interface = (IMUInterface *) context;
     if(interface->GetState() != ST_RUNNING) return;
